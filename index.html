@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Детектор «Медведь»</title>
+
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0d0f0e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Медведь">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' fill='%23141816'/%3E%3Ccircle cx='256' cy='256' r='170' fill='none' stroke='%2322c55e' stroke-width='28' stroke-dasharray='45 22'/%3E%3Ccircle cx='256' cy='256' r='60' fill='%23ef4444'/%3E%3C/svg%3E">
+
+<style>
+  :root {
+    --bg: #0d0f0e;
+    --case: #1c201d;
+    --case-border: #363d38;
+    --screen: #080a09;
+    --green: #22c55e;
+    --green-glow: rgba(34, 197, 94, 0.7);
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --text: #d1d5db;
+    --muted: #6b7280;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  body {
+    margin: 0; padding: 14px;
+    padding-top: max(14px, env(safe-area-inset-top));
+    background: var(--bg); color: var(--text);
+    font-family: 'Courier New', Courier, monospace;
+    display: flex; flex-direction: column; align-items: center;
+    min-height: 100vh;
+  }
+
+  /* Корпус детектора Медведь */
+  .detector-body {
+    width: 100%; max-width: 400px;
+    background: linear-gradient(180deg, #252b27 0%, #171b18 100%);
+    border: 3px solid var(--case-border);
+    border-radius: 36px 36px 24px 24px;
+    padding: 18px 16px;
+    box-shadow: 0 15px 35px rgba(0,0,0,0.8), inset 0 2px 4px rgba(255,255,255,0.08);
+    display: flex; flex-direction: column; align-items: center;
+  }
+
+  .top-plate {
+    width: 100%; display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 12px; padding: 0 8px;
+  }
+  .model-name {
+    font-size: 13px; font-weight: bold; letter-spacing: 2px;
+    color: #9ca3af; border: 1px solid #4b5563; padding: 2px 8px; border-radius: 4px;
+    background: #111312;
+  }
+  .status-led {
+    display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted);
+  }
+  .led-dot {
+    width: 10px; height: 10px; border-radius: 50%; background: #374151;
+    transition: background 0.1s, box-shadow 0.1s;
+  }
+  .led-dot.on { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .led-dot.warn { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+
+  /* Круговой индикатор (главная фишка Медведя) */
+  .dial-container {
+    position: relative; width: 270px; height: 270px;
+    background: radial-gradient(circle, #141916 0%, #070908 100%);
+    border-radius: 50%; border: 6px solid #111412;
+    box-shadow: inset 0 0 25px rgba(0,0,0,0.95), 0 4px 10px rgba(0,0,0,0.6);
+    display: flex; align-items: center; justify-content: center;
+    margin: 6px 0 16px 0;
+  }
+  svg.dial-svg { width: 100%; height: 100%; }
+  .seg {
+    fill: #1c241f; stroke: #0d120f; stroke-width: 2;
+    transition: fill 0.1s, filter 0.1s;
+  }
+  .seg.active {
+    fill: var(--green);
+    filter: drop-shadow(0 0 8px var(--green-glow));
+  }
+  .seg.close {
+    fill: var(--amber);
+    filter: drop-shadow(0 0 10px rgba(245, 158, 11, 0.8));
+  }
+  .seg.found {
+    fill: var(--red);
+    filter: drop-shadow(0 0 12px rgba(239, 68, 68, 0.9));
+  }
+
+  /* Центральный дисплей внутри кольца */
+  .center-hud {
+    position: absolute; width: 136px; height: 136px;
+    border-radius: 50%; background: #0c100e;
+    border: 2px solid #262e29;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 8px;
+  }
+  .dist-val {
+    font-size: 28px; font-weight: bold; color: var(--green);
+    text-shadow: 0 0 8px rgba(34, 197, 94, 0.4);
+    line-height: 1.1;
+  }
+  .dist-label { font-size: 10px; color: var(--muted); letter-spacing: 1px; margin-top: 2px; }
+  .art-count { font-size: 11px; color: var(--amber); margin-top: 6px; }
+
+  /* Кнопка захвата артефакта (появляется вблизи) */
+  #grab-btn {
+    display: none; width: 100%; padding: 14px; margin-bottom: 12px;
+    background: linear-gradient(180deg, #dc2626 0%, #991b1b 100%);
+    border: 2px solid #fca5a5; border-radius: 12px;
+    color: #fff; font-family: inherit; font-size: 15px; font-weight: bold;
+    letter-spacing: 1px; cursor: pointer;
+    animation: pulse 1s infinite;
+  }
+  @keyframes pulse {
+    0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+    70% { transform: scale(1.02); box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+    100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+  }
+
+  /* Панель управления */
+  .controls-grid {
+    width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+  }
+  .btn {
+    padding: 11px 8px; border-radius: 10px;
+    background: #121614; border: 1px solid #374151;
+    color: var(--text); font-family: inherit; font-size: 12px; font-weight: bold;
+    cursor: pointer; transition: all 0.15s;
+  }
+  .btn:active { transform: translateY(2px); }
+  .btn.primary {
+    grid-column: span 2; padding: 14px; font-size: 14px;
+    background: #14291d; border-color: var(--green); color: var(--green);
+  }
+  .btn.primary.active {
+    background: var(--green); color: #05140a;
+  }
+
+  /* Инфо-строка GPS */
+  .telemetry {
+    width: 100%; margin-top: 12px; padding-top: 10px;
+    border-top: 1px dashed #2d3530;
+    display: flex; justify-content: space-between;
+    font-size: 11px; color: var(--muted);
+  }
+
+  /* Модальные окна (Инвентарь / Тест-джойстик) */
+  .panel {
+    width: 100%; max-width: 400px; margin-top: 12px;
+    background: var(--case); border: 1px solid var(--case-border);
+    border-radius: 16px; padding: 12px; display: none;
+  }
+  .panel.open { display: block; }
+  .panel-title {
+    font-size: 13px; font-weight: bold; color: var(--amber);
+    margin-bottom: 8px; display: flex; justify-content: space-between;
+  }
+  .inv-list {
+    display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto;
+  }
+  .inv-item {
+    background: #111412; border: 1px solid #29302c; border-radius: 8px;
+    padding: 8px 10px; display: flex; justify-content: space-between; align-items: center;
+    font-size: 12px;
+  }
+  .inv-rarity { font-size: 10px; padding: 2px 6px; border-radius: 4px; background: #1f2937; }
+
+  /* Джойстик симуляции для проверки дома */
+  .sim-pad {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+    max-width: 180px; margin: 8px auto 0 auto;
+  }
+  .sim-btn {
+    padding: 12px; background: #111412; border: 1px solid #4b5563;
+    color: #fff; border-radius: 8px; font-weight: bold; cursor: pointer;
+  }
+  .sim-btn:active { background: var(--green); color: #000; }
+</style>
+</head>
+<body>
+
+<div class="detector-body">
+  <div class="top-plate">
+    <div class="model-name">ДЕТЕКТОР «МЕДВЕДЬ»</div>
+    <div class="status-led">
+      <span id="gps-status-text">ОЖИДАНИЕ</span>
+      <div class="led-dot" id="gps-led"></div>
+    </div>
+  </div>
+
+  <div class="dial-container">
+    <svg class="dial-svg" viewBox="0 0 260 260" id="dial-svg"></svg>
+    <div class="center-hud">
+      <div class="dist-val" id="dist-display">---</div>
+      <div class="dist-label" id="dist-unit">МЕТРОВ</div>
+      <div class="art-count" id="zone-count">ЦЕЛЕЙ: 0</div>
+    </div>
+  </div>
+
+  <button id="grab-btn" onclick="collectArtifact()">[ ЗАХВАТИТЬ АРТЕФАКТ ]</button>
+
+  <div class="controls-grid">
+    <button class="btn primary" id="power-btn" onclick="toggleDetector()">ВКЛЮЧИТЬ СКАНЕР</button>
+    <button class="btn" onclick="spawnNewZone()">СБРОС ЗОНЫ</button>
+    <button class="btn" onclick="togglePanel('inv-panel')">РЮКЗАК (<span id="bag-count">0</span>)</button>
+    <button class="btn" onclick="togglePanel('sim-panel')">ТЕСТ-РЕЖИМ</button>
+    <button class="btn" id="mute-btn" onclick="toggleMute()">ЗВУК: ВКЛ</button>
+  </div>
+
+  <div class="telemetry">
+    <span id="acc-info">GPS: --</span>
+    <span id="hdg-info">АЗИМУТ: --°</span>
+  </div>
+</div>
+
+<!-- Рюкзак -->
+<div class="panel" id="inv-panel">
+  <div class="panel-title">
+    <span>СОБРАННЫЕ АРТЕФАКТЫ</span>
+    <span style="cursor:pointer; color:#9ca3af;" onclick="togglePanel('inv-panel')">[X]</span>
+  </div>
+  <div class="inv-list" id="inv-list">
+    <div style="color:var(--muted); font-size:12px;">Рюкзак пуст. Включи сканер и ищи сигналы.</div>
+  </div>
+</div>
+
+<!-- Тест-режим для проверки без выхода на улицу -->
+<div class="panel" id="sim-panel">
+  <div class="panel-title">
+    <span>СИМУЛЯЦИЯ ШАГОВ (ДЛЯ ДОМА)</span>
+    <span style="cursor:pointer; color:#9ca3af;" onclick="togglePanel('sim-panel')">[X]</span>
+  </div>
+  <div style="font-size:11px; color:var(--muted); text-align:center;">
+    Сдвигает твои координаты на ~8 метров и крутит виртуальный компас
+  </div>
+  <div class="sim-pad">
+    <button class="sim-btn" onclick="simRotate(-20)">↺</button>
+    <button class="sim-btn" onclick="simMove(0.00007, 0)">▲ С</button>
+    <button class="sim-btn" onclick="simRotate(20)">↻</button>
+    <button class="sim-btn" onclick="simMove(0, -0.00011)">◄ З</button>
+    <button class="sim-btn" onclick="simMove(-0.00007, 0)">▼ Ю</button>
+    <button class="sim-btn" onclick="simMove(0, 0.00011)">► В</button>
+  </div>
+</div>
+
+<script>
+// База артефактов из Зоны
+const ARTIFACT_DB = [
+  { name: "Медуза", rarity: "Обычный", color: "#22c55e", price: "2 500 RU" },
+  { name: "Каменный цветок", rarity: "Обычный", color: "#22c55e", price: "3 000 RU" },
+  { name: "Выверт", rarity: "Обычный", color: "#22c55e", price: "3 500 RU" },
+  { name: "Кровь камня", rarity: "Обычный", color: "#22c55e", price: "2 000 RU" },
+  { name: "Вспышка", rarity: "Редкий", color: "#3b82f6", price: "6 000 RU" },
+  { name: "Лунный свет", rarity: "Редкий", color: "#3b82f6", price: "8 000 RU" },
+  { name: "Грави", rarity: "Редкий", color: "#3b82f6", price: "7 500 RU" },
+  { name: "Огненный шар", rarity: "Редкий", color: "#f59e0b", price: "7 000 RU" },
+  { name: "Золотая рыбка", rarity: "Аномальный", color: "#eab308", price: "14 000 RU" },
+  { name: "Пузырь", rarity: "Аномальный", color: "#eab308", price: "16 000 RU" },
+  { name: "Компас", rarity: "Легендарный", color: "#ef4444", price: "35 000 RU" },
+  { name: "Сердце Оазиса", rarity: "Легендарный", color: "#ef4444", price: "50 000 RU" }
+];
+
+const NUM_SEGMENTS = 24; // 24 светодиода по кругу (шаг 15 градусов)
+let isRunning = false;
+let isMuted = false;
+let watchId = null;
+let userPos = null;       // { lat, lon, acc }
+let deviceHeading = 0;    // 0..360 градусов (0 = Север)
+let simMode = false;
+let artifacts = [];       // Активные точки на карте
+let inventory = JSON.parse(localStorage.getItem('stalker_bag') || '[]');
+let closestArt = null;
+let beepTimer = null;
+
+// Отрисовка 24 сегментов шкалы «Медведя»
+function buildDial() {
+  const svg = document.getElementById('dial-svg');
+  const cx = 130, cy = 130, rOut = 122, rIn = 84;
+  const step = 360 / NUM_SEGMENTS;
+  const gap = 2.5;
+
+  for (let i = 0; i < NUM_SEGMENTS; i++) {
+    // Индекс 0 смотрит строго вверх (-90 град в SVG)
+    const startAngle = (i * step - 90 - step / 2 + gap / 2) * Math.PI / 180;
+    const endAngle   = ((i + 1) * step - 90 - step / 2 - gap / 2) * Math.PI / 180;
+
+    const x1 = cx + rOut * Math.cos(startAngle);
+    const y1 = cy + rOut * Math.sin(startAngle);
+    const x2 = cx + rOut * Math.cos(endAngle);
+    const y2 = cy + rOut * Math.sin(endAngle);
+    const x3 = cx + rIn * Math.cos(endAngle);
+    const y3 = cy + rIn * Math.sin(endAngle);
+    const x4 = cx + rIn * Math.cos(startAngle);
+    const y4 = cy + rIn * Math.sin(startAngle);
+
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    const d = `M ${x1} ${y1} A ${rOut} ${rOut} 0 0 1 ${x2} ${y2} L ${x3} ${y3} A ${rIn} ${rIn} 0 0 0 ${x4} ${y4} Z`;
+    path.setAttribute("d", d);
+    path.setAttribute("class", "seg");
+    path.setAttribute("id", `seg-${i}`);
+    svg.appendChild(path);
+  }
+}
+
+// Звук писка детектора (Web Audio API)
+let audioCtx = null;
+function playBeep(freq = 1100, duration = 0.055) {
+  if (isMuted || !isRunning) return;
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+  
+  gain.gain.setValueAtTime(0.18, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + duration);
+}
+
+// Запуск / остановка сканера
+async function toggleDetector() {
+  const btn = document.getElementById('power-btn');
+  if (isRunning) {
+    isRunning = false;
+    btn.textContent = "ВКЛЮЧИТЬ СКАНЕР";
+    btn.classList.remove('active');
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    clearTimeout(beepTimer);
+    resetDisplay();
+    return;
+  }
+
+  // Запрос доступа к компасу на iOS 13+
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    try {
+      await DeviceOrientationEvent.requestPermission();
+    } catch (e) {}
+  }
+
+  window.addEventListener('deviceorientationabsolute', handleOrientation, true);
+  window.addEventListener('deviceorientation', handleOrientation, true);
+
+  if (!navigator.geolocation) {
+    alert("Ваш браузер не поддерживает GPS. Используйте ТЕСТ-РЕЖИМ.");
+    return;
+  }
+
+  isRunning = true;
+  btn.textContent = "ВЫКЛЮЧИТЬ СКАНЕР";
+  btn.classList.add('active');
+  setLed('warn', 'ПОИСК GPS...');
+  playBeep(800, 0.1);
+
+  watchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      if (simMode) return;
+      userPos = {
+        lat: pos.coords.latitude,
+        lon: pos.coords.longitude,
+        acc: Math.round(pos.coords.accuracy)
+      };
+      setLed('on', 'АКТИВЕН');
+      document.getElementById('acc-info').textContent = `GPS: ±${userPos.acc}м`;
+      
+      if (artifacts.length === 0) {
+        generateArtifacts(userPos.lat, userPos.lon);
+      }
+      updateRadar();
+    },
+    (err) => {
+      setLed('warn', 'НЕТ СИГНАЛА GPS');
+      document.getElementById('acc-info').textContent = `ОШИБКА GPS`;
+    },
+    { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
+  );
+
+  scheduleBeepLoop();
+}
+
+function handleOrientation(e) {
+  if (simMode) return;
+  let heading = null;
+  if (e.webkitCompassHeading !== undefined) {
+    heading = e.webkitCompassHeading; // iOS
+  } else if (e.alpha !== null) {
+    heading = 360 - e.alpha; // Android
+  }
+  if (heading !== null) {
+    deviceHeading = (heading + 360) % 360;
+    document.getElementById('hdg-info').textContent = `АЗИМУТ: ${Math.round(deviceHeading)}°`;
+    if (isRunning) updateRadar();
+  }
+}
+
+// Генерация 4 случайных артефактов вокруг игрока (от 35 до 180 метров)
+function generateArtifacts(lat, lon) {
+  artifacts = [];
+  for (let i = 0; i < 4; i++) {
+    const dist = 35 + Math.random() * 145; // метров
+    const angle = Math.random() * 2 * Math.PI;
+    
+    const dLat = (dist * Math.cos(angle)) / 111320;
+    const dLon = (dist * Math.sin(angle)) / (111320 * Math.cos(lat * Math.PI / 180));
+    
+    const template = ARTIFACT_DB[Math.floor(Math.random() * ARTIFACT_DB.length)];
+    artifacts.push({
+      id: Date.now() + i,
+      lat: lat + dLat,
+      lon: lon + dLon,
+      ...template
+    });
+  }
+  document.getElementById('zone-count').textContent = `ЦЕЛЕЙ: ${artifacts.length}`;
+}
+
+function spawnNewZone() {
+  if (!userPos) {
+    // Если GPS ещё не поймал, ставим базовую точку (например, Георгиевск) для теста
+    userPos = { lat: 44.1497, lon: 43.4577, acc: 5 };
+  }
+  generateArtifacts(userPos.lat, userPos.lon);
+  playBeep(1400, 0.08);
+  updateRadar();
+}
+
+// Расчёт расстояния (формула гаверсинусов) и азимута до цели
+function getGeoVector(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const φ1 = lat1 * Math.PI / 180;
+  const φ2 = lat2 * Math.PI / 180;
+  const Δφ = (lat2 - lat1) * Math.PI / 180;
+  const Δλ = (lon2 - lon1) * Math.PI / 180;
+
+  const a = Math.sin(Δφ/2) * Math.sin(Δφ/2) +
+            Math.cos(φ1) * Math.cos(φ2) *
+            Math.sin(Δλ/2) * Math.sin(Δλ/2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const distance = R * c;
+
+  const y = Math.sin(Δλ) * Math.cos(φ2);
+  const x = Math.cos(φ1) * Math.sin(φ2) -
+            Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
+  const bearing = ((Math.atan2(y, x) * 180 / Math.PI) + 360) % 360;
+
+  return { distance, bearing };
+}
+
+// Обновление индикации «Медведя»
+function updateRadar() {
+  document.querySelectorAll('.seg').forEach(s => s.classList.remove('active', 'close', 'found'));
+  const grabBtn = document.getElementById('grab-btn');
+
+  if (!userPos || artifacts.length === 0) {
+    document.getElementById('dist-display').textContent = "---";
+    grabBtn.style.display = 'none';
+    closestArt = null;
+    return;
+  }
+
+  // Ищем ближайший артефакт
+  let best = null;
+  for (const art of artifacts) {
+    const vec = getGeoVector(userPos.lat, userPos.lon, art.lat, art.lon);
+    if (!best || vec.distance < best.distance) {
+      best = { ...art, ...vec };
+    }
+  }
+  closestArt = best;
+
+  const d = Math.round(best.distance);
+  document.getElementById('dist-display').textContent = d;
+
+  // Относительный угол: куда повернут телефон относительно цели (-180..180)
+  let relAngle = (best.bearing - deviceHeading + 360) % 360;
+  const centerSeg = Math.round(relAngle / (360 / NUM_SEGMENTS)) % NUM_SEGMENTS;
+
+  // Чем ближе цель, тем шире сектор подсветки (от 1 до 5 сегментов, а вплотную — весь круг)
+  let spread = 1;
+  let stateClass = 'active';
+  if (d <= 10) {
+    spread = 12; // Полный круг
+    stateClass = 'found';
+    grabBtn.style.display = 'block';
+    grabBtn.textContent = `[ ЗАХВАТИТЬ: ${best.name.toUpperCase()} ]`;
+  } else {
+    grabBtn.style.display = 'none';
+    if (d <= 30) { spread = 3; stateClass = 'close'; }
+    else if (d <= 70) { spread = 2; }
+  }
+
+  for (let offset = -spread; offset <= spread; offset++) {
+    const idx = (centerSeg + offset + NUM_SEGMENTS) % NUM_SEGMENTS;
+    document.getElementById(`seg-${idx}`)?.classList.add(stateClass);
+  }
+}
+
+// Цикл звукового отклика (частота писков зависит от дистанции и точности направления)
+function scheduleBeepLoop() {
+  if (!isRunning) return;
+
+  let delay = 1400;
+  if (closestArt) {
+    const d = closestArt.distance;
+    // Проверяем, смотрит ли игрок в сторону артефакта (±35 градусов)
+    let diff = Math.abs(((closestArt.bearing - deviceHeading + 540) % 360) - 180);
+    const isAimed = diff < 35 || d <= 10;
+
+    if (d <= 10) {
+      delay = 140;
+      playBeep(1550, 0.05);
+    } else if (d <= 25) {
+      delay = isAimed ? 250 : 500;
+      playBeep(isAimed ? 1300 : 950, 0.05);
+    } else if (d <= 60) {
+      delay = isAimed ? 450 : 850;
+      playBeep(isAimed ? 1150 : 850, 0.05);
+    } else if (d <= 150) {
+      delay = isAimed ? 800 : 1400;
+      playBeep(isAimed ? 1050 : 800, 0.05);
+    }
+  }
+
+  beepTimer = setTimeout(scheduleBeepLoop, delay);
+}
+
+// Сбор найденного артефакта в рюкзак
+function collectArtifact() {
+  if (!closestArt || closestArt.distance > 12) return;
+
+  inventory.unshift({
+    name: closestArt.name,
+    rarity: closestArt.rarity,
+    color: closestArt.color,
+    price: closestArt.price,
+    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  });
+  localStorage.setItem('stalker_bag', JSON.stringify(inventory));
+
+  artifacts = artifacts.filter(a => a.id !== closestArt.id);
+  document.getElementById('zone-count').textContent = `ЦЕЛЕЙ: ${artifacts.length}`;
+  
+  // Победный двойной писк
+  playBeep(1200, 0.08);
+  setTimeout(() => playBeep(1600, 0.14), 100);
+
+  renderInventory();
+  if (artifacts.length === 0 && userPos) {
+    generateArtifacts(userPos.lat, userPos.lon);
+  }
+  updateRadar();
+}
+
+function renderInventory() {
+  document.getElementById('bag-count').textContent = inventory.length;
+  const list = document.getElementById('inv-list');
+  if (inventory.length === 0) {
+    list.innerHTML = `<div style="color:var(--muted); font-size:12px;">Рюкзак пуст.</div>`;
+    return;
+  }
+  list.innerHTML = inventory.map(item => `
+    <div class="inv-item">
+      <div>
+        <strong style="color:${item.color}">${item.name}</strong>
+        <div style="font-size:10px; color:var(--muted)">Найден в ${item.time} • ${item.price}</div>
+      </div>
+      <span class="inv-rarity" style="color:${item.color}">${item.rarity}</span>
+    </div>
+  `).join('');
+}
+
+// Тест-симуляция для проверки в помещении
+function simMove(dLat, dLon) {
+  simMode = true;
+  if (!isRunning) {
+    isRunning = true;
+    document.getElementById('power-btn').textContent = "ВЫКЛЮЧИТЬ СКАНЕР";
+    document.getElementById('power-btn').classList.add('active');
+    scheduleBeepLoop();
+  }
+  if (!userPos) {
+    userPos = { lat: 44.1497, lon: 43.4577, acc: 3 };
+  }
+  if (artifacts.length === 0) {
+    generateArtifacts(userPos.lat, userPos.lon);
+  }
+  userPos.lat += dLat;
+  userPos.lon += dLon;
+  setLed('on', 'СИМУЛЯЦИЯ');
+  document.getElementById('acc-info').textContent = `GPS: ТЕСТ (±3м)`;
+  updateRadar();
+}
+
+function simRotate(deg) {
+  simMode = true;
+  deviceHeading = (deviceHeading + deg + 360) % 360;
+  document.getElementById('hdg-info').textContent = `АЗИМУТ: ${Math.round(deviceHeading)}°`;
+  if (isRunning) updateRadar();
+}
+
+function togglePanel(id) {
+  const el = document.getElementById(id);
+  const isOpen = el.classList.contains('open');
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('open'));
+  if (!isOpen) el.classList.add('open');
+}
+
+function toggleMute() {
+  isMuted = !isMuted;
+  document.getElementById('mute-btn').textContent = isMuted ? "ЗВУК: ВЫКЛ" : "ЗВУК: ВКЛ";
+}
+
+function setLed(state, text) {
+  const led = document.getElementById('gps-led');
+  led.className = 'led-dot ' + state;
+  document.getElementById('gps-status-text').textContent = text;
+}
+
+function resetDisplay() {
+  document.querySelectorAll('.seg').forEach(s => s.classList.remove('active', 'close', 'found'));
+  document.getElementById('dist-display').textContent = "---";
+  document.getElementById('grab-btn').style.display = 'none';
+  setLed('', 'ВЫКЛЮЧЕН');
+}
+
+buildDial();
+renderInventory();
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+</script>
+</body>
+</html>
